@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NeonWebcam — draw with your hands</title>
+<meta name="description" content="Draw, pan and erase in the air with your webcam and your hand. No stylus, no tablet, nothing to install.">
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400..600&family=JetBrains+Mono:wght@400..500&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0b0f14;
+    --panel: #10161d;
+    --line: rgba(255, 255, 255, 0.09);
+    --line-strong: rgba(255, 255, 255, 0.17);
+    --ink: #eaf4f6;
+    --muted: #83939c;
+    --teal: #2ac3d0;
+    --gold: #f2b15f;
+    --pink: #f27a9c;
+    --font-d: "Schibsted Grotesk", system-ui, sans-serif;
+    --font-m: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  }
+  body { background: var(--bg); overflow: hidden; height: 100vh; font-family: var(--font-d); color: var(--ink); }
+
+  #videoFeed {
+    position: fixed; inset: 0;
+    width: 100vw; height: 100vh;
+    object-fit: cover;
+    transform: scaleX(-1);
+    z-index: 1;
+  }
+  #drawCanvas {
+    position: fixed; inset: 0;
+    width: 100vw; height: 100vh;
+    z-index: 2; pointer-events: none;
+  }
+  #overlayCanvas {
+    position: fixed; inset: 0;
+    width: 100vw; height: 100vh;
+    z-index: 3; pointer-events: none;
+    transform: scaleX(-1);
+  }
+
+  #hud {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 10;
+    display: flex; align-items: center; gap: 24px;
+    padding: 12px 20px;
+    background: color-mix(in oklab, var(--panel) 82%, transparent);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--line);
+  }
+  .logo { font: 500 17px/1 var(--font-d); color: var(--ink); letter-spacing: -0.01em; white-space: nowrap; }
+  .logo span { color: var(--teal); }
+  .legend { display: flex; gap: 18px; font-family: var(--font-m); font-size: 12px; color: var(--muted); }
+  .legend-item { display: flex; align-items: center; gap: 7px; }
+  .legend-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+  .dot-draw { background: var(--teal); } .dot-move { background: var(--gold); } .dot-erase { background: var(--pink); }
+  .status-badge {
+    margin-left: auto;
+    display: inline-flex; align-items: center; gap: 8px;
+    font-family: var(--font-m); font-size: 12px; letter-spacing: 0.02em;
+    padding: 6px 12px; border-radius: 999px; white-space: nowrap;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--line); color: var(--muted);
+  }
+  .status-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .status-badge.draw { color: var(--teal); background: rgba(42, 195, 208, 0.10); border-color: rgba(42, 195, 208, 0.30); }
+  .status-badge.move { color: var(--gold); background: rgba(242, 177, 95, 0.10); border-color: rgba(242, 177, 95, 0.30); }
+  .status-badge.erase { color: var(--pink); background: rgba(242, 122, 156, 0.10); border-color: rgba(242, 122, 156, 0.30); }
+
+  #bottomBar {
+    position: fixed; bottom: 0; left: 0; right: 0; z-index: 10;
+    display: flex; align-items: center; gap: 12px; padding: 10px 16px;
+    background: color-mix(in oklab, var(--panel) 82%, transparent);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border-top: 1px solid var(--line);
+  }
+  #colorsRow { display: flex; gap: 8px; align-items: center; }
+  .color-swatch {
+    width: 28px; height: 28px; border-radius: 50%;
+    border: 2px solid transparent; cursor: pointer; flex-shrink: 0;
+    transition: transform 0.15s ease, border-color 0.15s ease;
+  }
+  .color-swatch:hover { transform: scale(1.08); }
+  .color-swatch.active { border-color: rgba(255, 255, 255, 0.85); }
+  .divider { width: 1px; height: 26px; background: var(--line); margin: 0 2px; }
+  .size-wrap {
+    display: flex; align-items: center; gap: 9px;
+    font-family: var(--font-m); font-size: 12px; color: var(--muted); white-space: nowrap;
+  }
+  input[type=range] {
+    -webkit-appearance: none; width: 88px; height: 3px;
+    background: rgba(255, 255, 255, 0.18); border-radius: 999px; outline: none;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 14px; height: 14px;
+    border-radius: 50%; background: var(--teal); cursor: pointer; border: 0;
+  }
+  .tool-btn {
+    width: 40px; height: 40px; border-radius: 10px;
+    border: 1px solid var(--line); background: rgba(255, 255, 255, 0.05);
+    cursor: pointer; display: grid; place-items: center;
+    font-size: 0; color: var(--ink); flex-shrink: 0;
+    transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+  }
+  .tool-btn svg { width: 18px; height: 18px; }
+  .tool-btn:hover { background: rgba(255, 255, 255, 0.12); }
+  .tool-btn:active { transform: scale(0.96); }
+  .tool-btn:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+
+  #cursorDot {
+    position: fixed; border-radius: 50%; pointer-events: none;
+    transform: translate(-50%, -50%); z-index: 15;
+    transition: background 0.15s ease, width 0.15s ease, height 0.15s ease;
+    mix-blend-mode: screen; display: none;
+  }
+
+  #loadingScreen {
+    position: fixed; inset: 0; background: var(--bg);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 16px; z-index: 50;
+  }
+  .loading-title { font: 500 22px/1 var(--font-d); color: var(--ink); letter-spacing: -0.01em; }
+  .loading-sub { font-family: var(--font-m); font-size: 13px; color: var(--muted); }
+  .spinner {
+    width: 36px; height: 36px;
+    border: 3px solid rgba(255, 255, 255, 0.12); border-top-color: var(--teal);
+    border-radius: 50%; animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  @media (prefers-reduced-motion: reduce) {
+    .spinner { animation: none; }
+    * { transition-duration: 0ms !important; }
+    #cursorDot { box-shadow: none !important; }
+  }
+
+  @media (max-width: 640px) {
+    #hud { gap: 12px; padding: 12px 16px; }
+    .legend { display: none; }
+    #bottomBar { gap: 10px; padding: 10px 12px; overflow-x: auto; }
+  }
+</style>
+</head>
+<body>
+
+<video id="videoFeed" autoplay playsinline muted></video>
+<canvas id="drawCanvas"></canvas>
+<canvas id="overlayCanvas"></canvas>
+<div id="cursorDot"></div>
+
+<div id="hud">
+  <div class="logo">Neon<span>Webcam</span></div>
+  <div class="legend">
+    <div class="legend-item"><div class="legend-dot dot-draw"></div>1 finger draw</div>
+    <div class="legend-item"><div class="legend-dot dot-move"></div>2 fingers move</div>
+    <div class="legend-item"><div class="legend-dot dot-erase"></div>pinch erase</div>
+  </div>
+  <div class="status-badge" id="statusBadge">initializing…</div>
+</div>
+
+<div id="bottomBar">
+  <div id="colorsRow"></div>
+  <div class="divider"></div>
+  <div class="size-wrap">
+    <span>Size</span> <input type="range" id="sizeSlider" min="2" max="50" value="8" aria-label="Brush size"> <span id="sizeVal">8</span>
+  </div>
+  <div class="divider"></div>
+  <button class="tool-btn" id="undoBtn" title="Undo" aria-label="Undo last stroke">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+  </button>
+  <button class="tool-btn" id="clearBtn" title="Clear" aria-label="Clear the canvas">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>
+  </button>
+  <button class="tool-btn" id="saveBtn" title="Save PNG" aria-label="Save drawing as PNG">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
+  </button>
+</div>
+
+<div id="loadingScreen">
+  <div class="spinner"></div>
+  <div class="loading-title">NeonWebcam</div>
+  <div class="loading-sub">Loading hand tracking…</div>
+</div>
+
+<script>
+const COLORS = ['#6affd4','#4a7dff','#ff6a9e','#ffd96a','#6ab8ff','#ff9e6a','#ffffff','#ff4444'];
+let currentColor = COLORS[0], brushSize = 8;
+const history = [];
+
+const video       = document.getElementById('videoFeed');
+const drawCanvas  = document.getElementById('drawCanvas');
+const overlay     = document.getElementById('overlayCanvas');
+const dctx        = drawCanvas.getContext('2d');
+const octx        = overlay.getContext('2d');
+const cursorDot   = document.getElementById('cursorDot');
+const statusBadge = document.getElementById('statusBadge');
+
+function syncSize() {
+  const W = window.innerWidth, H = window.innerHeight;
+  if (drawCanvas.width !== W || drawCanvas.height !== H) {
+    const tmp = document.createElement('canvas');
+    tmp.width = W; tmp.height = H;
+    tmp.getContext('2d').drawImage(drawCanvas, 0, 0);
+    drawCanvas.width = W; drawCanvas.height = H;
+    dctx.drawImage(tmp, 0, 0);
+  }
+  overlay.width = W; overlay.height = H;
+}
+syncSize();
+window.addEventListener('resize', syncSize);
+
+// Colors
+const colorsRow = document.getElementById('colorsRow');
+COLORS.forEach(c => {
+  const sw = document.createElement('div');
+  sw.className = 'color-swatch' + (c === currentColor ? ' active' : '');
+  sw.style.background = c;
+  sw.addEventListener('click', () => {
+    currentColor = c;
+    document.querySelectorAll('.color-swatch').forEach(s => s.classList.remove('active'));
+    sw.classList.add('active');
+  });
+  colorsRow.appendChild(sw);
+});
+
+// Slider
+const sizeSlider = document.getElementById('sizeSlider');
+const sizeVal = document.getElementById('sizeVal');
+sizeSlider.addEventListener('input', () => { brushSize = +sizeSlider.value; sizeVal.textContent = brushSize; });
+
+// History
+function pushHistory() { history.push(drawCanvas.toDataURL()); if (history.length > 30) history.shift(); }
+document.getElementById('clearBtn').onclick = () => { pushHistory(); dctx.clearRect(0,0,drawCanvas.width,drawCanvas.height); };
+document.getElementById('undoBtn').onclick = () => {
+  if (!history.length) return;
+  const img = new Image(); img.src = history.pop();
+  img.onload = () => { dctx.clearRect(0,0,drawCanvas.width,drawCanvas.height); dctx.drawImage(img,0,0); };
+};
+document.getElementById('saveBtn').onclick = () => {
+  const save = document.createElement('canvas');
+  save.width = drawCanvas.width; save.height = drawCanvas.height;
+  const sc = save.getContext('2d');
+  sc.save(); sc.scale(-1,1); sc.drawImage(video,-save.width,0,save.width,save.height); sc.restore();
+  sc.drawImage(drawCanvas,0,0);
+  const a = document.createElement('a'); a.download='gesturedraw.png'; a.href=save.toDataURL(); a.click();
+};
+
+// Cursor
+function updateCursor(x, y, mode) {
+  cursorDot.style.left = x+'px'; cursorDot.style.top = y+'px'; cursorDot.style.display = 'block';
+  if (mode==='draw') {
+    cursorDot.style.width = cursorDot.style.height = brushSize+'px';
+    cursorDot.style.background = currentColor;
+    cursorDot.style.boxShadow = `0 0 14px 3px ${currentColor}99`;
+    statusBadge.className='status-badge draw'; statusBadge.textContent='DRAWING';
+  } else if (mode==='move') {
+    cursorDot.style.width = cursorDot.style.height = '24px';
+    cursorDot.style.background = 'rgba(242,177,95,0.85)';
+    cursorDot.style.boxShadow = '0 0 16px 4px rgba(242,177,95,0.45)';
+    statusBadge.className='status-badge move'; statusBadge.textContent='MOVING';
+  } else if (mode==='erase') {
+    cursorDot.style.width = cursorDot.style.height = '44px';
+    cursorDot.style.background = 'rgba(242,122,156,0.5)';
+    cursorDot.style.boxShadow = '0 0 18px 5px rgba(242,122,156,0.35)';
+    statusBadge.className='status-badge erase'; statusBadge.textContent='ERASING';
+  } else {
+    cursorDot.style.width = cursorDot.style.height = '14px';
+    cursorDot.style.background = 'rgba(255,255,255,0.35)'; cursorDot.style.boxShadow='none';
+    statusBadge.className='status-badge'; statusBadge.textContent='READY';
+  }
+}
+
+// Gestures
+const TIP={thumb:4,index:8,middle:12,ring:16,pinky:20}, PIP={index:6,middle:10,ring:14,pinky:18};
+function isExt(lm,f){return lm[TIP[f]].y<lm[PIP[f]].y;}
+function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y);}
+function detect(lm){
+  const idx=isExt(lm,'index'),mid=isExt(lm,'middle'),rng=isExt(lm,'ring'),pky=isExt(lm,'pinky');
+  if(dist(lm[TIP.thumb],lm[TIP.index])<0.05&&!mid) return 'erase';
+  if(idx&&!mid&&!rng&&!pky) return 'draw';
+  if(idx&&mid&&!rng&&!pky) return 'move';
+  return 'idle';
+}
+function toScreen(p){return{x:(1-p.x)*window.innerWidth, y:p.y*window.innerHeight};}
+
+// Drawing
+let isDrawing=false, lastX=null, lastY=null, prevGesture='idle', panOff=null, panRef=null;
+
+function onDraw(x,y){
+  if(!isDrawing){pushHistory();isDrawing=true;}
+  dctx.globalCompositeOperation='source-over';
+  dctx.strokeStyle=currentColor; dctx.lineWidth=brushSize; dctx.lineCap='round'; dctx.lineJoin='round';
+  if(lastX!==null){dctx.beginPath();dctx.moveTo(lastX,lastY);dctx.lineTo(x,y);dctx.stroke();}
+  lastX=x;lastY=y;
+}
+function onErase(x,y){
+  if(!isDrawing){pushHistory();isDrawing=true;}
+  dctx.globalCompositeOperation='destination-out';
+  dctx.beginPath();dctx.arc(x,y,22,0,Math.PI*2);dctx.fill();
+  dctx.globalCompositeOperation='source-over';
+  lastX=x;lastY=y;
+}
+function onPan(x,y){
+  if(!panRef){
+    panOff=document.createElement('canvas');
+    panOff.width=drawCanvas.width;panOff.height=drawCanvas.height;
+    panOff.getContext('2d').drawImage(drawCanvas,0,0);
+    panRef={x,y};return;
+  }
+  dctx.clearRect(0,0,drawCanvas.width,drawCanvas.height);
+  dctx.drawImage(panOff,x-panRef.x,y-panRef.y);
+}
+
+// MediaPipe
+const hands = new Hands({locateFile:f=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`});
+hands.setOptions({maxNumHands:1,modelComplexity:1,minDetectionConfidence:0.75,minTrackingConfidence:0.6});
+hands.onResults(results=>{
+  syncSize();
+  octx.clearRect(0,0,overlay.width,overlay.height);
+  if(!results.multiHandLandmarks?.length){
+    isDrawing=false;panRef=null;lastX=lastY=null;
+    cursorDot.style.display='none';
+    statusBadge.className='status-badge';statusBadge.textContent='READY';
+    return;
+  }
+  const lm=results.multiHandLandmarks[0];
+  const gesture=detect(lm);
+  drawConnectors(octx,lm,HAND_CONNECTIONS,{color:'rgba(42,195,208,0.5)',lineWidth:2});
+  drawLandmarks(octx,lm,{color:'#2ac3d0',lineWidth:1,radius:3});
+  const{x,y}=toScreen(lm[8]);
+  if(gesture!==prevGesture){isDrawing=false;lastX=lastY=null;panRef=null;prevGesture=gesture;}
+  if(gesture==='draw')      {onDraw(x,y);updateCursor(x,y,'draw');}
+  else if(gesture==='erase'){onErase(x,y);isDrawing=true;updateCursor(x,y,'erase');}
+  else if(gesture==='move') {onPan(x,y);updateCursor(x,y,'move');}
+  else                      {isDrawing=false;panRef=null;updateCursor(x,y,'idle');}
+});
+
+const camera=new Camera(video,{onFrame:async()=>{await hands.send({image:video});},width:1280,height:720});
+camera.start().then(()=>{
+  document.getElementById('loadingScreen').style.display='none';
+  statusBadge.textContent='READY';
+}).catch(err=>{
+  document.querySelector('.loading-sub').textContent='Camera access denied. Please allow camera.';
+  document.querySelector('.spinner').style.display='none';
+});
+</script>
+</body>
+</html>
