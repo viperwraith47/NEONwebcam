@@ -1,324 +1,785 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-type="software" data-motion>
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>NeonWebcam</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NeonWebcam: a gesture-drawing canvas for your browser</title>
+<meta name="description" content="Draw with your hands in the browser. NeonWebcam tracks one hand through your webcam and turns it into a drawing tool, no touch and no pen needed.">
+<meta name="page-type" content="software">
+<meta name="site-kind" content="software">
+<meta name="theme-color" content="#08090a">
+<meta property="og:type" content="website">
+<meta property="og:title" content="NeonWebcam: a gesture-drawing canvas for your browser">
+<meta property="og:description" content="Draw with your hands in the browser. NeonWebcam turns your webcam into a gesture-drawing canvas.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/neonwebcam-aperture.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
 <style>
-  @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Syne:wght@400;700;800&display=swap');
-  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap');
+
+  /* ---- Linear Precision token system (project source of truth) ---- */
   :root {
-    --accent: #7c6aff; --accent2: #ff6a9e; --accent3: #6affd4;
-    --surface: rgba(10,10,20,0.55); --border: rgba(255,255,255,0.12);
-    --text: #e8e8f0; --muted: rgba(255,255,255,0.4);
-  }
-  body { background: #000; overflow: hidden; height: 100vh; font-family: 'Syne', sans-serif; }
+    color-scheme: dark;
+    --bg: #08090a;
+    --surface: #0f1011;
+    --interactive: #1c1e22;
+    --text: #f7f8f8;
+    --muted: #9297a1;
+    --border: rgba(255, 255, 255, 0.09);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --accent: #5e6ad2;
+    --accent-text: #ffffff;
+    --focus: #5e6ad2;
+    --success: #4cb782;
+    --warning: #d7a642;
+    --danger: #eb5757;
+    --info: #70a5eb;
 
-  #videoFeed {
-    position: fixed; inset: 0;
-    width: 100vw; height: 100vh;
-    object-fit: cover;
-    transform: scaleX(-1);
-    z-index: 1;
-  }
-  #drawCanvas {
-    position: fixed; inset: 0;
-    width: 100vw; height: 100vh;
-    z-index: 2; pointer-events: none;
-  }
-  #overlayCanvas {
-    position: fixed; inset: 0;
-    width: 100vw; height: 100vh;
-    z-index: 3; pointer-events: none;
-    transform: scaleX(-1);
+    --font-display: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-body: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+
+    --track-display: -0.045em;
+    --track-body: -0.011em;
+
+    --s-0: 0px; --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px;
+    --s-5: 20px; --s-6: 24px; --s-7: 32px; --s-8: 40px; --s-9: 48px; --s-10: 64px;
+
+    --r-sm: 4px;
+    --r-md: 6px;
+    --r-lg: 8px;
+    --r-xl: 12px;
+    --r-full: 9999px;
+
+    --d: 140ms;
+    --e: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+
+    --head-h: 64px;
+    --dock-h: 64px;
+    --ctrl-h: 40px;
+    --touch: 44px;
   }
 
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body { height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-body);
+    font-size: 14px;
+    line-height: 1.45;
+    letter-spacing: var(--track-body);
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+
+  button, input { font-family: inherit; font-size: inherit; color: inherit; }
+  button { -webkit-tap-highlight-color: transparent; background: none; border: 0; cursor: pointer; }
+
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-md); }
+  button:focus:not(:focus-visible), input:focus:not(:focus-visible) { outline: none; }
+
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0;
+  }
+
+  .icon { width: 18px; height: 18px; flex: 0 0 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
+
+  /* ============ App shell ============ */
+  .app {
+    position: fixed; inset: 0;
+    display: flex; flex-direction: column;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+
+  /* ---- Header ---- */
   #hud {
-    position: fixed; top: 0; left: 0; right: 0; z-index: 10;
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 12px 20px;
-    background: var(--surface);
-    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    flex: 0 0 auto; z-index: 12;
+    height: var(--head-h); min-height: var(--head-h);
+    display: flex; align-items: center; gap: var(--s-7);
+    padding: 0 var(--s-6);
+    background: var(--bg);
     border-bottom: 1px solid var(--border);
   }
-  .logo {
-    font-size: 1.3rem; font-weight: 800; letter-spacing: -0.03em;
-    background: linear-gradient(135deg, var(--accent), var(--accent2));
-    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
-  }
-  .legend { display: flex; gap: 18px; font-family: 'Space Mono', monospace; font-size: 0.68rem; color: var(--muted); }
-  .legend-item { display: flex; align-items: center; gap: 6px; }
-  .legend-dot { width: 8px; height: 8px; border-radius: 50%; }
-  .dot-draw { background: var(--accent3); } .dot-move { background: var(--accent); } .dot-erase { background: var(--accent2); }
-  .status-badge {
-    font-family: 'Space Mono', monospace; font-size: 0.68rem;
-    padding: 4px 12px; border-radius: 20px;
-    background: rgba(124,106,255,0.15); border: 1px solid rgba(124,106,255,0.3); color: var(--accent);
-    transition: all 0.25s;
-  }
-  .status-badge.draw  { background: rgba(106,255,212,0.12); border-color: rgba(106,255,212,0.3); color: var(--accent3); }
-  .status-badge.move  { background: rgba(124,106,255,0.12); border-color: rgba(124,106,255,0.3); color: var(--accent); }
-  .status-badge.erase { background: rgba(255,106,158,0.12); border-color: rgba(255,106,158,0.3); color: var(--accent2); }
+  .brand { display: flex; align-items: center; gap: var(--s-2); flex-shrink: 0; min-width: 0; }
+  .brand .icon { width: 20px; height: 20px; color: var(--muted); }
+  .logo { font-family: var(--font-display); font-weight: 600; font-size: 16px; letter-spacing: var(--track-display); white-space: nowrap; }
+  .logo-scope { color: var(--muted); font-size: 13px; font-weight: 500; margin-left: var(--s-1); white-space: nowrap; }
 
-  #bottomBar {
-    position: fixed; bottom: 0; left: 0; right: 0; z-index: 10;
-    display: flex; align-items: center; gap: 10px; padding: 10px 16px;
+  .legend {
+    display: flex; align-items: center; justify-content: center; gap: var(--s-6);
+    margin-inline: auto; min-width: 0;
+  }
+  .legend-item {
+    display: inline-flex; align-items: center; gap: var(--s-2);
+    color: var(--muted); font-size: 13px; font-weight: 500; white-space: nowrap;
+    transition: color var(--d) var(--e);
+  }
+  .legend-item .icon { color: var(--muted); transition: color var(--d) var(--e); }
+  .legend-item .legend-action { color: var(--text); font-weight: 500; }
+  .legend-item[data-gesture-active="draw"] { color: var(--text); }
+  .legend-item[data-gesture-active="draw"] .icon { color: var(--accent); }
+  .legend-item[data-gesture-active="move"], .legend-item[data-gesture-active="erase"] { color: var(--text); }
+  .legend-item[data-gesture-active="move"] .icon, .legend-item[data-gesture-active="erase"] .icon { color: var(--text); }
+
+  .status {
+    display: inline-flex; align-items: center; gap: var(--s-2);
+    flex-shrink: 0; min-width: 0;
+    height: var(--ctrl-h); padding: 0 var(--s-3);
+    border: 1px solid var(--border); border-radius: var(--r-full);
+    background: var(--surface); color: var(--muted);
+    font-size: 13px; font-weight: 500;
+    transition: color var(--d) var(--e);
+  }
+  .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); flex-shrink: 0; transition: background var(--d) var(--e); }
+  .status[data-status="draw"] { color: var(--text); }
+  .status[data-status="draw"] .status-dot { background: var(--accent); }
+  .status[data-status="move"] .status-dot, .status[data-status="erase"] .status-dot { background: transparent; border: 1px solid var(--text); }
+  .status[data-status="starting"] { color: var(--warning); }
+  .status[data-status="starting"] .status-dot { background: var(--warning); }
+  .status[data-status="error"] { color: var(--danger); }
+  .status[data-status="error"] .status-dot { background: var(--danger); }
+
+  /* ---- Canvas stage ---- */
+  #stage {
+    flex: 1 1 auto; position: relative; min-height: 0; z-index: 1;
+  }
+  #videoFeed, #drawCanvas, #overlayCanvas {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    pointer-events: none;
+  }
+  #videoFeed { object-fit: cover; transform: scaleX(-1); z-index: 1; }
+  #drawCanvas { z-index: 2; }
+  #overlayCanvas { z-index: 3; transform: scaleX(-1); }
+
+  /* canvas focus frame */
+  #stage::after {
+    content: ""; position: absolute; inset: 0; z-index: 4; pointer-events: none;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.04);
+  }
+
+  /* ---- State overlay (permission / loading / error) ---- */
+  #gate {
+    position: absolute; inset: 0; z-index: 5;
+    display: flex; align-items: center; justify-content: center;
+    padding: var(--s-6);
+    background: var(--bg);
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity var(--d) var(--e), visibility var(--d) var(--e);
+  }
+  #gate.is-visible { opacity: 1; visibility: visible; }
+  .gate-card {
+    width: min(100%, 420px);
     background: var(--surface);
-    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
-    border-top: 1px solid var(--border);
+    border: 1px solid var(--border);
+    border-radius: var(--r-xl);
+    padding: var(--s-7) var(--s-6);
+    display: grid; gap: var(--s-4); justify-items: start;
   }
-  .color-swatch {
-    width: 26px; height: 26px; border-radius: 50%;
-    border: 2px solid transparent; cursor: pointer;
-    transition: transform 0.15s, border-color 0.15s; flex-shrink: 0;
-  }
-  .color-swatch:hover, .color-swatch.active { transform: scale(1.25); border-color: #fff; }
-  .divider { width: 1px; height: 24px; background: var(--border); margin: 0 2px; }
-  .size-wrap {
-    display: flex; align-items: center; gap: 8px;
-    font-family: 'Space Mono', monospace; font-size: 0.65rem; color: var(--muted);
-  }
-  input[type=range] {
-    -webkit-appearance: none; width: 80px; height: 3px;
-    background: rgba(255,255,255,0.2); border-radius: 3px; outline: none;
-  }
-  input[type=range]::-webkit-slider-thumb {
-    -webkit-appearance: none; width: 13px; height: 13px;
-    border-radius: 50%; background: var(--accent); cursor: pointer;
-  }
-  .tool-btn {
-    width: 36px; height: 36px; border-radius: 9px;
-    border: 1px solid var(--border); background: rgba(255,255,255,0.07);
-    cursor: pointer; display: flex; align-items: center; justify-content: center;
-    font-size: 1rem; color: var(--text); transition: background 0.15s, transform 0.15s; flex-shrink: 0;
-  }
-  .tool-btn:hover { background: rgba(255,255,255,0.18); transform: scale(1.08); }
-
-  #cursorDot {
-    position: fixed; border-radius: 50%; pointer-events: none;
-    transform: translate(-50%, -50%); z-index: 15;
-    transition: background 0.15s, width 0.15s, height 0.15s;
-    mix-blend-mode: screen; display: none;
-  }
-
-  #loadingScreen {
-    position: fixed; inset: 0; background: #08080f;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 18px; z-index: 50;
-  }
-  .loading-title {
-    font-size: 2rem; font-weight: 800;
-    background: linear-gradient(135deg, var(--accent), var(--accent2));
-    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
-  }
-  .loading-sub { font-family: 'Space Mono', monospace; font-size: 0.78rem; color: var(--muted); }
+  .gate-mark { width: 40px; height: 40px; color: var(--muted); }
+  .gate-title { font-family: var(--font-display); font-size: 20px; font-weight: 600; letter-spacing: var(--track-display); line-height: 1.25; }
+  .gate-copy { color: var(--muted); font-size: 14px; line-height: 1.55; max-width: 38ch; }
+  .gate-actions { display: flex; gap: var(--s-3); flex-wrap: wrap; margin-top: var(--s-2); }
   .spinner {
-    width: 38px; height: 38px;
-    border: 3px solid rgba(255,255,255,0.1); border-top-color: var(--accent);
-    border-radius: 50%; animation: spin 0.8s linear infinite;
+    width: 18px; height: 18px; border-radius: 50%;
+    border: 2px solid var(--interactive); border-top-color: var(--accent);
+    animation: spin 800ms linear infinite;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
+  .gate-status { display: inline-flex; align-items: center; gap: var(--s-3); color: var(--muted); font-size: 13px; font-weight: 500; }
+
+  /* ---- Tool dock ---- */
+  #dock {
+    flex: 0 0 auto; z-index: 12;
+    height: var(--dock-h); min-height: var(--dock-h);
+    display: flex; align-items: center; gap: var(--s-5);
+    padding: 0 var(--s-6) env(safe-area-inset-bottom);
+    background: var(--bg);
+    border-top: 1px solid var(--border);
+    overflow-x: auto; overflow-y: hidden;
+    scrollbar-width: thin;
+  }
+  .dock-group { display: flex; align-items: center; gap: var(--s-2); flex-shrink: 0; }
+  .group-label { font-size: 12px; font-weight: 500; color: var(--muted); letter-spacing: 0.01em; }
+
+  .swatches { display: flex; gap: 4px; }
+  .color-swatch {
+    width: 36px; height: 36px; position: relative;
+    display: grid; place-items: center;
+    border-radius: var(--r-lg);
+    transition: background-color var(--d) var(--e);
+  }
+  .swatch-color { width: 16px; height: 16px; border-radius: 50%; background: var(--swatch); border: 1px solid rgba(255,255,255,0.18); pointer-events: none; }
+  .color-swatch:hover { background: var(--interactive); }
+  .color-swatch[aria-pressed="true"] { background: var(--interactive); box-shadow: inset 0 0 0 1px var(--border-strong); }
+  .color-swatch[aria-pressed="true"] .swatch-color { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--text); }
+
+  .divider { width: 1px; height: 24px; background: var(--border); flex-shrink: 0; }
+
+  .size-wrap { display: flex; align-items: center; gap: var(--s-3); }
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none;
+    width: 112px; height: var(--ctrl-h); background: transparent; cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-runnable-track { height: 2px; background: #33363b; border-radius: 1px; }
+  input[type="range"]::-moz-range-track { height: 2px; background: #33363b; border-radius: 1px; }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 14px; height: 14px; margin-top: -6px; border: 0; border-radius: 50%;
+    background: var(--text); box-shadow: 0 0 0 4px var(--bg);
+  }
+  input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: var(--text); }
+  #sizeVal { min-width: 44px; text-align: right; color: var(--muted); font-size: 12px; }
+
+  .actions { display: flex; gap: var(--s-2); margin-left: auto; }
+
+  .tool-btn {
+    height: var(--ctrl-h); padding: 0 var(--s-4);
+    display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2);
+    border: 1px solid var(--border); border-radius: var(--r-lg);
+    background: var(--surface); color: var(--text);
+    font-size: 13px; font-weight: 500; white-space: nowrap;
+    transition: background-color var(--d) var(--e), border-color var(--d) var(--e), transform var(--d) var(--e), opacity var(--d) var(--e);
+  }
+  .tool-btn .icon { color: var(--muted); transition: color var(--d) var(--e); }
+  .tool-btn:hover { background: var(--interactive); border-color: var(--border-strong); }
+  .tool-btn:hover .icon { color: var(--text); }
+  .tool-btn:active { transform: scale(0.98); }
+  .tool-btn:disabled { opacity: 0.38; cursor: default; }
+  .tool-btn:disabled:hover { background: var(--surface); border-color: var(--border); }
+  .tool-btn:disabled:hover .icon { color: var(--muted); }
+
+  .tool-btn--primary { background: var(--text); border-color: var(--text); color: var(--bg); font-weight: 600; }
+  .tool-btn--primary .icon { color: var(--bg); }
+  .tool-btn--primary:hover { background: #ffffff; border-color: #ffffff; }
+  .tool-btn--primary:disabled { background: var(--muted); border-color: var(--muted); color: var(--bg); opacity: 0.45; }
+  .tool-btn--primary:disabled:hover { background: var(--muted); border-color: var(--muted); }
+
+  /* ---- Cursor ---- */
+  #cursor {
+    position: fixed; z-index: 15; display: none;
+    width: 28px; height: 28px; padding: 6px;
+    border: 1px solid rgba(255,255,255,0.75); border-radius: 50%;
+    background: rgba(8,9,10,0.35);
+    pointer-events: none;
+    transform: translate3d(-100px,-100px,0);
+  }
+  #cursor .core { display: block; width: 100%; height: 100%; border-radius: 50%; background: var(--text); }
+  #cursor[data-mode="move"] .core { background: transparent; border: 1px solid var(--text); }
+  #cursor[data-mode="erase"] { border-style: dashed; }
+  #cursor[data-mode="erase"] .core { border-radius: 2px; background: transparent; border: 1px solid var(--text); }
+
+  /* ============ Responsive ============ */
+  @media (min-width: 1200px) {
+    #hud, #dock { padding-inline: var(--s-8); }
+    .swatches { gap: 6px; }
+  }
+
+  @media (max-width: 980px) {
+    .legend { gap: var(--s-4); }
+    .legend-item { font-size: 12px; }
+    .logo-scope { display: none; }
+  }
+
+  @media (max-width: 820px) {
+    :root { --head-h: 96px; }
+    #hud { flex-wrap: wrap; gap: 0; padding: 0 var(--s-5); }
+    .brand { height: 48px; }
+    .status { margin-left: auto; }
+    .legend { order: 3; width: 100%; justify-content: space-between; gap: var(--s-2); margin: 0; height: 48px; border-top: 1px solid var(--border); }
+    .legend-item { flex-direction: column; gap: 2px; font-size: 11px; text-align: center; flex: 1; }
+    .legend-item .icon { width: 16px; height: 16px; }
+    .legend-action { font-size: 12px; }
+  }
+
+  @media (max-width: 640px) {
+    :root { --ctrl-h: var(--touch); --dock-h: auto; }
+    #dock { flex-wrap: wrap; gap: var(--s-2) var(--s-4); padding: var(--s-3) var(--s-4) calc(env(safe-area-inset-bottom) + 8px); }
+    .dock-group { width: 100%; }
+    .swatches { flex: 1; justify-content: space-between; gap: 2px; }
+    .color-swatch { width: var(--touch); height: var(--touch); }
+    .divider { display: none; }
+    .size-wrap { flex: 1; gap: var(--s-2); }
+    input[type="range"] { flex: 1; width: auto; min-width: 64px; }
+    .actions { margin-left: 0; gap: var(--s-2); }
+    .tool-btn { flex: 1; }
+    .tool-btn .button-label { display: none; }
+    .tool-btn--primary .button-label { display: inline; }
+  }
+
+  @media (max-width: 380px) {
+    .legend-item .legend-action { display: none; }
+    .tool-btn { padding: 0 var(--s-2); }
+  }
+
+  /* ---- Reduced motion ---- */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+    .spinner { animation: none; border-color: var(--interactive); border-top-color: var(--muted); }
+  }
 </style>
 </head>
 <body>
+<div class="app">
 
-<video id="videoFeed" autoplay playsinline muted></video>
-<canvas id="drawCanvas"></canvas>
-<canvas id="overlayCanvas"></canvas>
-<div id="cursorDot"></div>
+  <!-- ============ Header ============ -->
+  <header id="hud">
+    <div class="brand">
+      <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m14.3 3.4-4.6 8m11.1-2.1-9.2.1m4.7 11.2-4.6-8M3.2 14.6l9.2-.1M7.7 3.4l4.6 8m4 9.2-4.6-8M3.2 9.4l9.2.1m8.4 5.1-9.2-.1"/></svg>
+      <div>
+        <h1 class="logo">NeonWebcam</h1>
+      </div>
+      <span class="logo-scope">Gesture canvas</span>
+    </div>
 
-<div id="hud">
-  <div class="logo">NeonWebcam</div>
-  <div class="legend">
-    <div class="legend-item"><div class="legend-dot dot-draw"></div>1 finger = draw</div>
-    <div class="legend-item"><div class="legend-dot dot-move"></div>2 fingers = move</div>
-    <div class="legend-item"><div class="legend-dot dot-erase"></div>pinch = erase</div>
-  </div>
-  <div class="status-badge" id="statusBadge">initializing…</div>
-</div>
+    <div class="legend" role="group" aria-label="Hand gestures">
+      <div class="legend-item" data-gesture="draw">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 13V5a2 2 0 0 1 4 0v7m0-4a2 2 0 0 1 4 0v4m0-2a2 2 0 0 1 4 0v4c0 4-2 7-6 7h-1c-2 0-3-1-4-3l-3-4a2 2 0 0 1 3-2l1 1"/></svg>
+        <span>1 finger</span><span class="legend-action">Draw</span>
+      </div>
+      <div class="legend-item" data-gesture="move">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 13V5a2 2 0 0 1 4 0v7m0-9a2 2 0 0 1 4 0v9m0-6a2 2 0 0 1 4 0v8c0 4-2 7-6 7h-1c-2 0-3-1-4-3l-3-4a2 2 0 0 1 3-2l1 1"/></svg>
+        <span>2 fingers</span><span class="legend-action">Move</span>
+      </div>
+      <div class="legend-item" data-gesture="erase">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m8 8 4-4 4 4M12 4v9M5 12H3m18 0h-2M6.3 6.3 4.9 4.9m14.2 1.4 1.4-1.4M8 21v-5l-2-2a2 2 0 0 1 3-2l3 3 3-3a2 2 0 0 1 3 2l-2 2v5"/></svg>
+        <span>Pinch</span><span class="legend-action">Erase</span>
+      </div>
+    </div>
 
-<div id="bottomBar">
-  <div id="colorsRow" style="display:flex;gap:8px;align-items:center;"></div>
-  <div class="divider"></div>
-  <div class="size-wrap">
-    SIZE <input type="range" id="sizeSlider" min="2" max="50" value="8"> <span id="sizeVal">8</span>
-  </div>
-  <div class="divider"></div>
-  <button class="tool-btn" id="undoBtn" title="Undo">↩</button>
-  <button class="tool-btn" id="clearBtn" title="Clear">🗑</button>
-  <button class="tool-btn" id="saveBtn" title="Save">💾</button>
-</div>
+    <div class="status" id="status" data-status="idle" role="status" aria-live="polite">
+      <span class="status-dot" aria-hidden="true"></span>
+      <span id="statusText">Ready</span>
+    </div>
+  </header>
 
-<div id="loadingScreen">
-  <div class="spinner"></div>
-  <div class="loading-title">NeonWebcam</div>
-  <div class="loading-sub">Loading hand tracking…</div>
+  <!-- ============ Canvas ============ -->
+  <main id="stage" aria-label="Drawing canvas">
+    <video id="videoFeed" autoplay playsinline muted aria-label="Mirrored webcam preview"></video>
+    <canvas id="drawCanvas" aria-label="Active drawing layer"></canvas>
+    <canvas id="overlayCanvas" aria-hidden="true"></canvas>
+
+    <div id="gate" role="region" aria-labelledby="gateTitle">
+      <div class="gate-card">
+        <svg class="icon gate-mark" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m14.3 3.4-4.6 8m11.1-2.1-9.2.1m4.7 11.2-4.6-8M3.2 14.6l9.2-.1M7.7 3.4l4.6 8m4 9.2-4.6-8M3.2 9.4l9.2.1m8.4 5.1-9.2-.1"/></svg>
+        <h2 class="gate-title" id="gateTitle">Camera access is off</h2>
+        <p class="gate-copy" id="gateCopy">Allow access to start drawing. Your browser will ask before the camera turns on.</p>
+        <div class="gate-actions"></div>
+      </div>
+    </div>
+  </main>
+
+  <!-- ============ Dock ============ -->
+  <footer id="dock" aria-label="Drawing tools">
+    <div class="dock-group">
+      <span class="group-label" id="colorsLabel">Color</span>
+      <div class="swatches" role="group" aria-labelledby="colorsLabel" id="colorsRow"></div>
+    </div>
+
+    <div class="divider" aria-hidden="true"></div>
+
+    <div class="dock-group size-wrap">
+      <label class="group-label" for="sizeSlider">Size</label>
+      <input type="range" id="sizeSlider" min="2" max="50" value="8" aria-describedby="sizeVal">
+      <output class="mono" id="sizeVal" for="sizeSlider">8 px</output>
+    </div>
+
+    <div class="divider" aria-hidden="true"></div>
+
+    <div class="actions">
+      <button class="tool-btn" id="undoBtn" type="button" title="Undo" aria-label="Undo" disabled>
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10h10a6 6 0 0 1 0 12h-3M3 10l5-5m-5 5 5 5"/></svg>
+        <span class="button-label">Undo</span>
+      </button>
+      <button class="tool-btn" id="clearBtn" type="button" title="Clear canvas" aria-label="Clear canvas" disabled>
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M8 6V3h8v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
+        <span class="button-label">Clear canvas</span>
+      </button>
+      <button class="tool-btn tool-btn--primary" id="saveBtn" type="button" title="Save image" aria-label="Save image" disabled>
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v6h16v-6"/></svg>
+        <span class="button-label">Save image</span>
+      </button>
+    </div>
+  </footer>
+
+  <div id="cursor" data-mode="idle" aria-hidden="true"><span class="core"></span></div>
+  <span id="statusAnnouncement" class="sr-only" role="status" aria-live="polite"></span>
 </div>
 
 <script>
-const COLORS = ['#6affd4','#7c6aff','#ff6a9e','#ffd96a','#6ab8ff','#ff9e6a','#ffffff','#ff4444'];
-let currentColor = COLORS[0], brushSize = 8;
-const history = [];
+(function () {
+  "use strict";
 
-const video       = document.getElementById('videoFeed');
-const drawCanvas  = document.getElementById('drawCanvas');
-const overlay     = document.getElementById('overlayCanvas');
-const dctx        = drawCanvas.getContext('2d');
-const octx        = overlay.getContext('2d');
-const cursorDot   = document.getElementById('cursorDot');
-const statusBadge = document.getElementById('statusBadge');
+  const COLORS = [
+    { value: '#6affd4', name: 'Mint' },
+    { value: '#7c6aff', name: 'Violet' },
+    { value: '#ff6a9e', name: 'Pink' },
+    { value: '#ffd96a', name: 'Yellow' },
+    { value: '#6ab8ff', name: 'Sky blue' },
+    { value: '#ff9e6a', name: 'Orange' },
+    { value: '#ffffff', name: 'White' },
+    { value: '#ff4444', name: 'Red' }
+  ];
 
-function syncSize() {
-  const W = window.innerWidth, H = window.innerHeight;
-  if (drawCanvas.width !== W || drawCanvas.height !== H) {
-    const tmp = document.createElement('canvas');
-    tmp.width = W; tmp.height = H;
-    tmp.getContext('2d').drawImage(drawCanvas, 0, 0);
-    drawCanvas.width = W; drawCanvas.height = H;
-    dctx.drawImage(tmp, 0, 0);
+  const stage = document.getElementById('stage');
+  const video = document.getElementById('videoFeed');
+  const drawCanvas = document.getElementById('drawCanvas');
+  const overlay = document.getElementById('overlayCanvas');
+  const dctx = drawCanvas.getContext('2d');
+  const octx = overlay.getContext('2d');
+  const cursor = document.getElementById('cursor');
+  const statusEl = document.getElementById('status');
+  const statusText = document.getElementById('statusText');
+  const announcement = document.getElementById('statusAnnouncement');
+  const gate = document.getElementById('gate');
+  const gateTitle = document.getElementById('gateTitle');
+  const gateCopy = document.getElementById('gateCopy');
+  const gateActions = document.querySelector('.gate-actions');
+  const undoBtn = document.getElementById('undoBtn');
+  const clearBtn = document.getElementById('clearBtn');
+  const saveBtn = document.getElementById('saveBtn');
+  const sizeSlider = document.getElementById('sizeSlider');
+  const sizeVal = document.getElementById('sizeVal');
+
+  let currentColor = COLORS[0].value;
+  let brushSize = 8;
+  let canvasNonEmpty = false;
+  const history = [];
+  let announcedStatus = '';
+  let cameraStarted = false;
+  let starting = false;
+  let camera = null;
+  let videoUnsubscriber = null;
+  let frameReady = false;
+
+  /* ---- status ---- */
+  const STATUS = {
+    idle: { label: 'Ready', data: 'idle' },
+    draw: { label: 'Drawing', data: 'draw' },
+    move: { label: 'Moving', data: 'move' },
+    erase: { label: 'Erasing', data: 'erase' },
+    starting: { label: 'Preparing', data: 'starting' },
+    error: { label: 'Camera unavailable', data: 'error' }
+  };
+
+  function setStatus(mode) {
+    const s = STATUS[mode] || STATUS.idle;
+    statusEl.dataset.status = s.data;
+    if (statusText.textContent !== s.label) {
+      statusText.textContent = s.label;
+      if (announcedStatus !== s.label) {
+        announcement.textContent = s.label;
+        announcedStatus = s.label;
+      }
+    }
+    const legend = document.querySelectorAll('.legend-item');
+    legend.forEach(item => {
+      const active = (mode === 'draw' && item.dataset.gesture === 'draw') ||
+                     (mode === 'move' && item.dataset.gesture === 'move') ||
+                     (mode === 'erase' && item.dataset.gesture === 'erase');
+      if (active) item.dataset.gestureActive = mode; else delete item.dataset.gestureActive;
+    });
   }
-  overlay.width = W; overlay.height = H;
-}
-syncSize();
-window.addEventListener('resize', syncSize);
 
-// Colors
-const colorsRow = document.getElementById('colorsRow');
-COLORS.forEach(c => {
-  const sw = document.createElement('div');
-  sw.className = 'color-swatch' + (c === currentColor ? ' active' : '');
-  sw.style.background = c;
-  sw.addEventListener('click', () => {
-    currentColor = c;
-    document.querySelectorAll('.color-swatch').forEach(s => s.classList.remove('active'));
-    sw.classList.add('active');
-  });
-  colorsRow.appendChild(sw);
-});
-
-// Slider
-const sizeSlider = document.getElementById('sizeSlider');
-const sizeVal = document.getElementById('sizeVal');
-sizeSlider.addEventListener('input', () => { brushSize = +sizeSlider.value; sizeVal.textContent = brushSize; });
-
-// History
-function pushHistory() { history.push(drawCanvas.toDataURL()); if (history.length > 30) history.shift(); }
-document.getElementById('clearBtn').onclick = () => { pushHistory(); dctx.clearRect(0,0,drawCanvas.width,drawCanvas.height); };
-document.getElementById('undoBtn').onclick = () => {
-  if (!history.length) return;
-  const img = new Image(); img.src = history.pop();
-  img.onload = () => { dctx.clearRect(0,0,drawCanvas.width,drawCanvas.height); dctx.drawImage(img,0,0); };
-};
-document.getElementById('saveBtn').onclick = () => {
-  const save = document.createElement('canvas');
-  save.width = drawCanvas.width; save.height = drawCanvas.height;
-  const sc = save.getContext('2d');
-  sc.save(); sc.scale(-1,1); sc.drawImage(video,-save.width,0,save.width,save.height); sc.restore();
-  sc.drawImage(drawCanvas,0,0);
-  const a = document.createElement('a'); a.download='gesturedraw.png'; a.href=save.toDataURL(); a.click();
-};
-
-// Cursor
-function updateCursor(x, y, mode) {
-  cursorDot.style.left = x+'px'; cursorDot.style.top = y+'px'; cursorDot.style.display = 'block';
-  if (mode==='draw') {
-    cursorDot.style.width = cursorDot.style.height = brushSize+'px';
-    cursorDot.style.background = currentColor;
-    cursorDot.style.boxShadow = `0 0 14px 3px ${currentColor}99`;
-    statusBadge.className='status-badge draw'; statusBadge.textContent='✏ DRAWING';
-  } else if (mode==='move') {
-    cursorDot.style.width = cursorDot.style.height = '24px';
-    cursorDot.style.background = 'rgba(124,106,255,0.85)';
-    cursorDot.style.boxShadow = '0 0 16px 4px rgba(124,106,255,0.5)';
-    statusBadge.className='status-badge move'; statusBadge.textContent='✋ MOVING';
-  } else if (mode==='erase') {
-    cursorDot.style.width = cursorDot.style.height = '44px';
-    cursorDot.style.background = 'rgba(255,106,158,0.5)';
-    cursorDot.style.boxShadow = '0 0 18px 5px rgba(255,106,158,0.4)';
-    statusBadge.className='status-badge erase'; statusBadge.textContent='✦ ERASING';
-  } else {
-    cursorDot.style.width = cursorDot.style.height = '14px';
-    cursorDot.style.background = 'rgba(255,255,255,0.35)'; cursorDot.style.boxShadow='none';
-    statusBadge.className='status-badge'; statusBadge.textContent='◌ READY';
+  /* ---- canvas sizing ---- */
+  function syncSize() {
+    const W = Math.max(1, stage.clientWidth), H = Math.max(1, stage.clientHeight);
+    if (drawCanvas.width !== W || drawCanvas.height !== H) {
+      const tmp = document.createElement('canvas');
+      tmp.width = W; tmp.height = H;
+      tmp.getContext('2d').drawImage(drawCanvas, 0, 0);
+      drawCanvas.width = W; drawCanvas.height = H;
+      dctx.drawImage(tmp, 0, 0);
+    }
+    overlay.width = W; overlay.height = H;
   }
-}
-
-// Gestures
-const TIP={thumb:4,index:8,middle:12,ring:16,pinky:20}, PIP={index:6,middle:10,ring:14,pinky:18};
-function isExt(lm,f){return lm[TIP[f]].y<lm[PIP[f]].y;}
-function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y);}
-function detect(lm){
-  const idx=isExt(lm,'index'),mid=isExt(lm,'middle'),rng=isExt(lm,'ring'),pky=isExt(lm,'pinky');
-  if(dist(lm[TIP.thumb],lm[TIP.index])<0.05&&!mid) return 'erase';
-  if(idx&&!mid&&!rng&&!pky) return 'draw';
-  if(idx&&mid&&!rng&&!pky) return 'move';
-  return 'idle';
-}
-function toScreen(p){return{x:(1-p.x)*window.innerWidth, y:p.y*window.innerHeight};}
-
-// Drawing
-let isDrawing=false, lastX=null, lastY=null, prevGesture='idle', panOff=null, panRef=null;
-
-function onDraw(x,y){
-  if(!isDrawing){pushHistory();isDrawing=true;}
-  dctx.globalCompositeOperation='source-over';
-  dctx.strokeStyle=currentColor; dctx.lineWidth=brushSize; dctx.lineCap='round'; dctx.lineJoin='round';
-  if(lastX!==null){dctx.beginPath();dctx.moveTo(lastX,lastY);dctx.lineTo(x,y);dctx.stroke();}
-  lastX=x;lastY=y;
-}
-function onErase(x,y){
-  if(!isDrawing){pushHistory();isDrawing=true;}
-  dctx.globalCompositeOperation='destination-out';
-  dctx.beginPath();dctx.arc(x,y,22,0,Math.PI*2);dctx.fill();
-  dctx.globalCompositeOperation='source-over';
-  lastX=x;lastY=y;
-}
-function onPan(x,y){
-  if(!panRef){
-    panOff=document.createElement('canvas');
-    panOff.width=drawCanvas.width;panOff.height=drawCanvas.height;
-    panOff.getContext('2d').drawImage(drawCanvas,0,0);
-    panRef={x,y};return;
-  }
-  dctx.clearRect(0,0,drawCanvas.width,drawCanvas.height);
-  dctx.drawImage(panOff,x-panRef.x,y-panRef.y);
-}
-
-// MediaPipe
-const hands = new Hands({locateFile:f=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`});
-hands.setOptions({maxNumHands:1,modelComplexity:1,minDetectionConfidence:0.75,minTrackingConfidence:0.6});
-hands.onResults(results=>{
   syncSize();
-  octx.clearRect(0,0,overlay.width,overlay.height);
-  if(!results.multiHandLandmarks?.length){
-    isDrawing=false;panRef=null;lastX=lastY=null;
-    cursorDot.style.display='none';
-    statusBadge.className='status-badge';statusBadge.textContent='◌ READY';
-    return;
-  }
-  const lm=results.multiHandLandmarks[0];
-  const gesture=detect(lm);
-  drawConnectors(octx,lm,HAND_CONNECTIONS,{color:'rgba(124,106,255,0.55)',lineWidth:2});
-  drawLandmarks(octx,lm,{color:'#7c6aff',lineWidth:1,radius:3});
-  const{x,y}=toScreen(lm[8]);
-  if(gesture!==prevGesture){isDrawing=false;lastX=lastY=null;panRef=null;prevGesture=gesture;}
-  if(gesture==='draw')      {onDraw(x,y);updateCursor(x,y,'draw');}
-  else if(gesture==='erase'){onErase(x,y);isDrawing=true;updateCursor(x,y,'erase');}
-  else if(gesture==='move') {onPan(x,y);updateCursor(x,y,'move');}
-  else                      {isDrawing=false;panRef=null;updateCursor(x,y,'idle');}
-});
+  window.addEventListener('resize', syncSize);
 
-const camera=new Camera(video,{onFrame:async()=>{await hands.send({image:video});},width:1280,height:720});
-camera.start().then(()=>{
-  document.getElementById('loadingScreen').style.display='none';
-  statusBadge.textContent='◌ READY';
-}).catch(err=>{
-  document.querySelector('.loading-sub').textContent='Camera access denied. Please allow camera.';
-  document.querySelector('.spinner').style.display='none';
-});
+  /* ---- drawing state ---- */
+  function hasDrawing() {
+    const d = dctx.getImageData(0, 0, drawCanvas.width, drawCanvas.height).data;
+    for (let i = 3; i < d.length; i += 4) if (d[i] !== 0) return true;
+    return false;
+  }
+  function syncCanvasButtons() {
+    canvasNonEmpty = hasDrawing();
+    clearBtn.disabled = !canvasNonEmpty;
+    undoBtn.disabled = history.length === 0;
+  }
+
+  /* ---- color swatches ---- */
+  const colorsRow = document.getElementById('colorsRow');
+  COLORS.forEach(color => {
+    const sw = document.createElement('button');
+    sw.type = 'button';
+    sw.className = 'color-swatch';
+    sw.style.setProperty('--swatch', color.value);
+    sw.setAttribute('aria-label', color.name);
+    sw.setAttribute('aria-pressed', String(color.value === currentColor));
+    sw.title = color.name;
+    sw.innerHTML = '<span class="swatch-color" aria-hidden="true"></span>';
+    sw.addEventListener('click', () => {
+      currentColor = color.value;
+      colorsRow.querySelectorAll('.color-swatch').forEach(b => b.setAttribute('aria-pressed', String(b === sw)));
+    });
+    colorsRow.appendChild(sw);
+  });
+
+  sizeSlider.addEventListener('input', () => {
+    brushSize = +sizeSlider.value;
+    sizeVal.textContent = brushSize + ' px';
+  });
+
+  /* ---- history ---- */
+  function pushHistory() {
+    history.push(drawCanvas.toDataURL());
+    if (history.length > 30) history.shift();
+    undoBtn.disabled = false;
+  }
+  clearBtn.addEventListener('click', () => {
+    if (!hasDrawing()) return;
+    pushHistory();
+    dctx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+    syncCanvasButtons();
+  });
+  undoBtn.addEventListener('click', () => {
+    if (!history.length) return;
+    const img = new Image();
+    img.src = history.pop();
+    img.onload = () => {
+      dctx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+      dctx.drawImage(img, 0, 0);
+      syncCanvasButtons();
+    };
+  });
+  saveBtn.addEventListener('click', () => {
+    if (!video.videoWidth) return;
+    const save = document.createElement('canvas');
+    save.width = drawCanvas.width; save.height = drawCanvas.height;
+    const sc = save.getContext('2d');
+    const scale = Math.max(save.width / video.videoWidth, save.height / video.videoHeight);
+    const sourceWidth = save.width / scale, sourceHeight = save.height / scale;
+    const sourceX = (video.videoWidth - sourceWidth) / 2, sourceY = (video.videoHeight - sourceHeight) / 2;
+    sc.save(); sc.scale(-1, 1);
+    sc.drawImage(video, sourceX, sourceY, sourceWidth, sourceHeight, -save.width, 0, save.width, save.height);
+    sc.restore();
+    sc.drawImage(drawCanvas, 0, 0);
+    const a = document.createElement('a');
+    a.download = 'neonwebcam.png';
+    a.href = save.toDataURL();
+    a.click();
+  });
+
+  /* ---- cursor ---- */
+  function updateCursor(x, y, mode) {
+    cursor.style.display = 'block';
+    cursor.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0) translate(-50%, -50%)';
+    cursor.dataset.mode = mode;
+    const diameter = mode === 'draw' ? Math.max(26, brushSize + 18) : mode === 'erase' ? 44 : 28;
+    cursor.style.width = cursor.style.height = diameter + 'px';
+    cursor.style.color = mode === 'draw' ? currentColor : '#f7f8f8';
+    cursor.querySelector('.core').style.background = mode === 'draw' ? currentColor : '';
+    setStatus(mode);
+  }
+
+  /* ---- gestures ---- */
+  const TIP = { thumb: 4, index: 8, middle: 12, ring: 16, pinky: 20 };
+  const PIP = { index: 6, middle: 10, ring: 14, pinky: 18 };
+  function isExt(lm, f) { return lm[TIP[f]].y < lm[PIP[f]].y; }
+  function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+  function detect(lm) {
+    const idx = isExt(lm, 'index'), mid = isExt(lm, 'middle'), rng = isExt(lm, 'ring'), pky = isExt(lm, 'pinky');
+    if (dist(lm[TIP.thumb], lm[TIP.index]) < 0.05 && !mid) return 'erase';
+    if (idx && !mid && !rng && !pky) return 'draw';
+    if (idx && mid && !rng && !pky) return 'move';
+    return 'idle';
+  }
+  function toScreen(p) {
+    const rect = stage.getBoundingClientRect();
+    return { x: rect.left + (1 - p.x) * drawCanvas.width, y: rect.top + p.y * drawCanvas.height };
+  }
+
+  /* ---- drawing interactions ---- */
+  let isDrawing = false, lastX = null, lastY = null, prevGesture = 'idle', panOff = null, panRef = null;
+
+  function onDraw(x, y) {
+    if (!isDrawing) { pushHistory(); isDrawing = true; }
+    dctx.globalCompositeOperation = 'source-over';
+    dctx.strokeStyle = currentColor; dctx.lineWidth = brushSize; dctx.lineCap = 'round'; dctx.lineJoin = 'round';
+    if (lastX !== null) {
+      dctx.beginPath(); dctx.moveTo(lastX, lastY); dctx.lineTo(x, y); dctx.stroke();
+    }
+    lastX = x; lastY = y;
+  }
+  function onErase(x, y) {
+    if (!isDrawing) { pushHistory(); isDrawing = true; }
+    dctx.globalCompositeOperation = 'destination-out';
+    dctx.beginPath(); dctx.arc(x, y, 22, 0, Math.PI * 2); dctx.fill();
+    dctx.globalCompositeOperation = 'source-over';
+    lastX = x; lastY = y;
+  }
+  function onPan(x, y) {
+    if (!panRef) {
+      panOff = document.createElement('canvas');
+      panOff.width = drawCanvas.width; panOff.height = drawCanvas.height;
+      panOff.getContext('2d').drawImage(drawCanvas, 0, 0);
+      panRef = { x: x, y: y };
+      return;
+    }
+    dctx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+    dctx.drawImage(panOff, x - panRef.x, y - panRef.y);
+  }
+
+  /* ---- MediaPipe ---- */
+  let hands = null;
+  function initHands() {
+    hands = new Hands({ locateFile: f => 'https://cdn.jsdelivr.net/npm/@mediapipe/hands/' + f });
+    hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.75, minTrackingConfidence: 0.6 });
+    hands.onResults(results => {
+      syncSize();
+      octx.clearRect(0, 0, overlay.width, overlay.height);
+      if (cameraStarted && !frameReady) {
+        frameReady = true;
+        showGate(false);
+      }
+      if (!results.multiHandLandmarks || !results.multiHandLandmarks.length) {
+        isDrawing = false; panRef = null; lastX = lastY = null;
+        cursor.style.display = 'none';
+        setStatus('idle');
+        return;
+      }
+      const lm = results.multiHandLandmarks[0];
+      const gesture = detect(lm);
+      drawConnectors(octx, lm, HAND_CONNECTIONS, { color: 'rgba(247,248,248,0.5)', lineWidth: 1.5 });
+      drawLandmarks(octx, lm, { color: '#f7f8f8', lineWidth: 1, radius: 2 });
+      const p = toScreen(lm[8]);
+      if (gesture !== prevGesture) { isDrawing = false; lastX = lastY = null; panRef = null; prevGesture = gesture; }
+      if (gesture === 'draw') { onDraw(p.x, p.y); updateCursor(p.x, p.y, 'draw'); }
+      else if (gesture === 'erase') { onErase(p.x, p.y); isDrawing = true; updateCursor(p.x, p.y, 'erase'); }
+      else if (gesture === 'move') { onPan(p.x, p.y); updateCursor(p.x, p.y, 'move'); }
+      else { isDrawing = false; panRef = null; updateCursor(p.x, p.y, 'idle'); }
+      if (gesture === 'draw' || gesture === 'erase') syncCanvasButtons();
+    });
+  }
+
+  /* ---- gate / camera lifecycle ---- */
+  function showGate(show, opts) {
+    if (show) {
+      gate.classList.add('is-visible');
+      gateTitle.textContent = opts.title;
+      gateCopy.textContent = opts.copy;
+      gateActions.innerHTML = '';
+      opts.actions.forEach(a => gateActions.appendChild(a));
+      if (opts.status) {
+        const s = document.createElement('span');
+        s.className = 'gate-status';
+        s.innerHTML = '<span class="spinner" aria-hidden="true"></span>';
+        s.appendChild(document.createTextNode(opts.status));
+        gateActions.appendChild(s);
+      }
+    } else {
+      gate.classList.remove('is-visible');
+    }
+  }
+
+  function allowAction() {
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'tool-btn tool-btn--primary';
+    btn.id = 'allowBtn';
+    btn.textContent = 'Allow camera access';
+    btn.addEventListener('click', startCamera);
+    return btn;
+  }
+  function retryAction() {
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'tool-btn tool-btn--primary';
+    btn.textContent = 'Retry camera';
+    btn.addEventListener('click', startCamera);
+    return btn;
+  }
+
+  async function startCamera() {
+    if (starting || cameraStarted) return;
+    if (typeof Hands !== 'function' || typeof Camera !== 'function') {
+      cameraError('Hand tracking could not load. Check your internet connection, then try again.');
+      return;
+    }
+    if (videoUnsubscriber) videoUnsubscriber();
+    if (camera && typeof camera.stop === 'function') camera.stop();
+    starting = true;
+    frameReady = false;
+    setStatus('starting');
+    initHands();
+    showGate(true, {
+      title: 'Preparing hand tracking',
+      copy: 'Loading the tracking model and turning the camera on.',
+      actions: [],
+      status: 'Preparing'
+    });
+    camera = new Camera(video, {
+      onFrame: async () => {
+        if (!cameraStarted) return;
+        try {
+          if (hands) await hands.send({ image: video });
+        } catch (error) {
+          cameraError('Hand tracking stopped. Try starting the camera again.');
+        }
+      },
+      width: { ideal: 1920 }, height: { ideal: 1080 }
+    });
+    const onVideoReady = () => {
+      if (!starting) return;
+      cameraStarted = true;
+      starting = false;
+      saveBtn.disabled = false;
+      setStatus('idle');
+      showGate(false);
+    };
+    video.addEventListener('loadeddata', onVideoReady, { once: true });
+    videoUnsubscriber = () => video.removeEventListener('loadeddata', onVideoReady);
+    const timeout = setTimeout(() => {
+      cameraError('The camera took too long to start. Check camera access, then try again.');
+    }, 20000);
+    try {
+      await camera.start();
+      onVideoReady();
+    } catch (error) {
+      cameraError('Camera access is unavailable. Allow camera access in your browser settings, then try again.');
+    } finally {
+      clearTimeout(timeout);
+      if (videoUnsubscriber) videoUnsubscriber();
+      videoUnsubscriber = null;
+    }
+  }
+
+  function cameraError(copy) {
+    starting = false;
+    cameraStarted = false;
+    frameReady = false;
+    saveBtn.disabled = true;
+    cursor.style.display = 'none';
+    octx.clearRect(0, 0, overlay.width, overlay.height);
+    setStatus('error');
+    showGate(true, { title: 'Camera unavailable', copy: copy, actions: [retryAction()] });
+  }
+
+  showGate(true, {
+    title: 'Camera access is off',
+    copy: 'Allow access to start drawing. Your browser will ask before the camera turns on.',
+    actions: [allowAction()]
+  });
+  setStatus('idle');
+  syncCanvasButtons();
+})();
 </script>
 </body>
 </html>

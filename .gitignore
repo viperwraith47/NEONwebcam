@@ -1,1 +1,6 @@
 .DS_Store
+
+# design check and audit scratch
+.taste/
+.taste-skill/
+shots/
